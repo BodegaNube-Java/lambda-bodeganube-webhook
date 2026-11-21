@@ -12,7 +12,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class WebhookProcesarHandlerTest {
 
     private static final String PRODUCTO = "7f1c2a3e-1111-4a2b-9c3d-000000000001";
-    private final ObjectMapper mapper = new ObjectMapper();
+    private final ObjectMapper mapper = WebhookProcesarHandler.crearMapper();
 
     private static SQSMessage mensaje(String id, String body) {
         SQSMessage m = new SQSMessage();
@@ -47,6 +47,28 @@ class WebhookProcesarHandlerTest {
         var r = handlerCon(null).handleRequest(evento(mensaje("m1", body)), null);
 
         assertTrue(r.getBatchItemFailures().isEmpty());
+    }
+
+    @Test
+    void camposDesconocidosNoDescartanElAviso() {
+        var ordenes = new java.util.concurrent.atomic.AtomicInteger();
+        InventarioPort inv = new InventarioPort() {
+            public ResultadoReserva reservar(java.util.UUID id, List<AvisoVenta.ItemAviso> items) {
+                return ResultadoReserva.RESERVADO;
+            }
+            public void liberar(java.util.UUID id) { }
+        };
+        OrdenesPort ord = aviso -> {
+            ordenes.incrementAndGet();
+            return OrdenesPort.ResultadoCreacion.CREADA;
+        };
+        var handler = new WebhookProcesarHandler(new ProcesadorAviso(inv, ord), mapper);
+        String body = "{\"codigoPedido\":\"PED-6\",\"comercioId\":\"COM-1\",\"campoNuevo\":\"x\",\"items\":[{\"productoId\":\"" + PRODUCTO + "\",\"cantidad\":1}]}";
+
+        var r = handler.handleRequest(evento(mensaje("m6", body)), null);
+
+        assertTrue(r.getBatchItemFailures().isEmpty());
+        assertEquals(1, ordenes.get());
     }
 
     @Test
