@@ -2,11 +2,15 @@
 
 Función AWS Lambda que procesa de forma asíncrona los avisos de venta encolados en Amazon SQS.
 
+**Versión actual: 1.0.0**
+
 ## Tecnologías
 
 - Java 21
 - AWS Lambda (`aws-lambda-java-core`, `aws-lambda-java-events`)
+- Jackson (lectura del mensaje)
 - Amazon SQS (trigger) + DLQ
+- JUnit 5 (pruebas)
 
 ## Flujo (orquestación secuencial)
 
@@ -14,30 +18,79 @@ Función AWS Lambda que procesa de forma asíncrona los avisos de venta encolado
 Amazon API Gateway → Amazon SQS (bodeganube-avisos-venta) → AWS Lambda
 
 AWS Lambda
-   1. reserva stock  ──► ms-inventario
+   1. reserva stock  ──► ms-inventario   POST /inventario/reservar
         │
-        ├─ sin stock  → resultado de negocio: no se crea la orden,
-        │                se confirma el mensaje SQS (no reintenta, no va a DLQ)
+        ├─ 409 sin stock → resultado de negocio: no se crea la orden,
+        │                  se confirma el mensaje SQS (no reintenta, no va a DLQ)
         │
-        └─ con stock  → 2. crea orden / evita duplicados ──► ms-ordenes
+        └─ 200 reservado → 2. crea la orden ──► ms-ordenes   POST /ordenes
+                 │
+                 ├─ 201 creada          → OK
+                 ├─ 409 ya existe       → OK (aviso reintentado, no se duplica)
+                 └─ error técnico       → compensa: DELETE /inventario/reservas/{ordenId}
+                                          y el mensaje vuelve a SQS
 
-DLQ (bodeganube-avisos-venta-dlq) ← solo fallos técnicos (timeout, servicio caído, etc.)
+DLQ (bodeganube-avisos-venta-dlq) ← solo fallos técnicos, tras agotar reintentos
 ```
 
-## Responsabilidades
+## Formato del mensaje SQS
 
-- Recibir el batch de mensajes SQS (`WebhookProcesarHandler`).
-- Reservar stock en `ms-inventario` **antes** de crear la orden.
-- Si no hay stock: registrar el rechazo como resultado de negocio y confirmar el mensaje (no se reintenta).
-- Si hay stock: crear la orden en `ms-ordenes`, validando duplicados.
-- Dejar que el mensaje vuelva a SQS (y eventualmente a la DLQ) **solo** cuando el fallo es técnico, no cuando es de negocio (sin stock).
+El cuerpo del mensaje debe ser JSON con esta forma:
+
+```json
+{
+  "codigoPedido": "PED-1001",
+  "comercioId": "COM-001",
+  "items": [
+    { "productoId": "7f1c2a3e-1111-4a2b-9c3d-000000000001", "cantidad": 2 }
+  ]
+}
+```
+
+- `codigoPedido`, `comercioId` e `items` son obligatorios. `items` debe tener al menos un elemento con `cantidad` mayor a 0.
+- `productoId` debe ser un UUID válido.
+- Los campos adicionales se ignoran: si el canal externo agrega campos nuevos, el aviso sigue procesándose.
+
+## Reglas de reintento
+
+| Caso | Resultado | Se reintenta |
+|---|---|---|
+| Procesado (creado o ya existente) | Se confirma el mensaje | No |
+| Sin stock (409 de inventario) | Se confirma el mensaje | No |
+| JSON inválido, aviso incompleto o `productoId` que no es UUID | Se descarta y se registra en el log | No |
+| Error técnico (timeout, 5xx, servicio caído) | Se reporta con `ReportBatchItemFailures` | Sí, luego DLQ |
+
+Los mensajes malformados no se reintentan porque reintentar no los arregla.
+
+## Identificador de la orden
+
+El `ordenId` se calcula de forma determinista como `UUID.nameUUIDFromBytes(comercioId + "|" + codigoPedido)`. Un mismo aviso reintentado produce siempre el mismo `ordenId`, por eso la reserva en inventario y la creación en ms-ordenes son idempotentes.
+
+## Compensación y limitación conocida
+
+Si la creación de la orden falla por error técnico, la Lambda intenta liberar la reserva con `DELETE /inventario/reservas/{ordenId}`.
+
+**Deuda técnica:** si esa liberación también falla, el stock queda reservado. El reintento de SQS volverá a reservar (la operación es idempotente) y, si la orden se crea, el stock queda correctamente asociado. Pero si el mensaje termina en la DLQ, la reserva queda huérfana: hoy no existe un proceso automático que la libere. Se debe revisar la DLQ manualmente o implementar un proceso de conciliación.
 
 ## Variables de entorno
 
 ```env
-MS_ORDENES_URL=
-MS_INVENTARIO_URL=
+MS_INVENTARIO_URL=http://<host-ms-inventario>:8083
+MS_ORDENES_URL=http://<host-ms-ordenes>:8082
 ```
+
+Las URLs se leen al iniciar la función. En producción apuntan a los servicios dentro de la VPC.
+
+## Pruebas
+
+```bash
+mvn -B verify
+```
+
+Incluyen:
+- `ProcesadorAvisoTest`: reglas de orquestación, compensación e idempotencia.
+- `WebhookProcesarHandlerTest`: reglas de reintento por tipo de mensaje.
+- `HttpClientsTest`: rutas, métodos, body y códigos de respuesta de ms-inventario y ms-ordenes, contra un servidor HTTP local.
 
 ## Build
 
@@ -45,4 +98,4 @@ MS_INVENTARIO_URL=
 mvn clean package
 ```
 
-Genera el `.jar` a subir como código de la función Lambda.
+Genera `target/lambda-bodeganube-webhook.jar`, con las dependencias incluidas (plugin shade), listo para subir como código de la función Lambda. El handler es `cl.duoc.lambda_webhook.WebhookProcesarHandler::handleRequest`.
