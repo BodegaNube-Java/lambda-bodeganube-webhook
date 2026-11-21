@@ -2,25 +2,71 @@ package cl.duoc.lambda_webhook;
 
 import com.amazonaws.services.lambda.runtime.Context;
 import com.amazonaws.services.lambda.runtime.RequestHandler;
+import com.amazonaws.services.lambda.runtime.events.SQSBatchResponse;
 import com.amazonaws.services.lambda.runtime.events.SQSEvent;
+import com.amazonaws.services.lambda.runtime.events.SQSEvent.SQSMessage;
+import com.fasterxml.jackson.databind.ObjectMapper;
+
+import java.util.ArrayList;
+import java.util.List;
 
 /**
- * Handler de AWS Lambda que procesa de forma asíncrona los avisos de venta
- * recibidos desde Amazon SQS (encolados a partir del webhook del canal externo).
+ * Handler de AWS Lambda para los avisos de venta encolados en SQS.
  *
- * Responsabilidades (a implementar):
- *  - Deserializar el mensaje del webhook.
- *  - Validar duplicados junto a ms-ordenes.
- *  - Solicitar reserva de stock a ms-inventario.
- *  - Crear la orden en ms-ordenes si hay stock disponible.
- *
- * Estructura únicamente — sin lógica de negocio implementada.
+ * Reglas de reintento (ReportBatchItemFailures):
+ *  - Mensaje malformado o sin stock: se confirma (no se reintenta, no va a DLQ).
+ *  - Fallo técnico: se reporta como fallido y SQS lo reintenta; tras agotar
+ *    los reintentos, va a la DLQ bodeganube-avisos-venta-dlq.
  */
-public class WebhookProcesarHandler implements RequestHandler<SQSEvent, Void> {
+public class WebhookProcesarHandler implements RequestHandler<SQSEvent, SQSBatchResponse> {
 
-	@Override
-	public Void handleRequest(SQSEvent event, Context context) {
-		// TODO: procesar cada SQSEvent.SQSMessage del batch.
-		return null;
-	}
+    private final ProcesadorAviso procesador;
+    private final ObjectMapper mapper;
+
+    /** Constructor usado por AWS Lambda: lee las URLs de los servicios desde el entorno. */
+    public WebhookProcesarHandler() {
+        this.mapper = new ObjectMapper();
+        this.procesador = new ProcesadorAviso(
+                HttpInventarioClient.desdeEntorno(mapper),
+                HttpOrdenesClient.desdeEntorno(mapper));
+    }
+
+    /** Constructor para pruebas o inyección de dependencias. */
+    public WebhookProcesarHandler(ProcesadorAviso procesador, ObjectMapper mapper) {
+        this.procesador = procesador;
+        this.mapper = mapper;
+    }
+
+    @Override
+    public SQSBatchResponse handleRequest(SQSEvent event, Context context) {
+        List<SQSBatchResponse.BatchItemFailure> fallos = new ArrayList<>();
+
+        for (SQSMessage mensaje : event.getRecords()) {
+            try {
+                AvisoVenta aviso = mapper.readValue(mensaje.getBody(), AvisoVenta.class);
+                if (!aviso.esValido()) {
+                    log(context, "Mensaje inválido, se descarta sin reintento: " + mensaje.getMessageId());
+                    continue;
+                }
+                ProcesadorAviso.Resultado r = procesador.procesar(aviso);
+                log(context, "Aviso " + aviso.codigoPedido() + " -> " + r);
+            } catch (com.fasterxml.jackson.core.JsonProcessingException | IllegalArgumentException e) {
+                // JSON inválido o productoId que no es UUID: reintentar no lo arregla.
+                log(context, "Mensaje malformado, se descarta: " + mensaje.getMessageId() + " (" + e.getMessage() + ")");
+            } catch (FalloTecnicoException e) {
+                log(context, "Fallo técnico, se reintenta: " + mensaje.getMessageId() + " (" + e.getMessage() + ")");
+                fallos.add(new SQSBatchResponse.BatchItemFailure(mensaje.getMessageId()));
+            }
+        }
+
+        return new SQSBatchResponse(fallos);
+    }
+
+    private static void log(Context context, String texto) {
+        if (context != null && context.getLogger() != null) {
+            context.getLogger().log(texto + "\n");
+        } else {
+            System.out.println(texto);
+        }
+    }
 }
