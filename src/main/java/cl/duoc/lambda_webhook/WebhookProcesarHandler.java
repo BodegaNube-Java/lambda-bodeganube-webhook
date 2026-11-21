@@ -5,6 +5,7 @@ import com.amazonaws.services.lambda.runtime.RequestHandler;
 import com.amazonaws.services.lambda.runtime.events.SQSBatchResponse;
 import com.amazonaws.services.lambda.runtime.events.SQSEvent;
 import com.amazonaws.services.lambda.runtime.events.SQSEvent.SQSMessage;
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 import java.util.ArrayList;
@@ -23,9 +24,17 @@ public class WebhookProcesarHandler implements RequestHandler<SQSEvent, SQSBatch
     private final ProcesadorAviso procesador;
     private final ObjectMapper mapper;
 
+    /**
+     * Mapper tolerante: si el canal externo agrega campos nuevos al webhook, el aviso
+     * no se descarta por eso. Lo que sí falla es un JSON inválido o un aviso incompleto.
+     */
+    public static ObjectMapper crearMapper() {
+        return new ObjectMapper().configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
+    }
+
     /** Constructor usado por AWS Lambda: lee las URLs de los servicios desde el entorno. */
     public WebhookProcesarHandler() {
-        this.mapper = new ObjectMapper();
+        this.mapper = crearMapper();
         this.procesador = new ProcesadorAviso(
                 HttpInventarioClient.desdeEntorno(mapper),
                 HttpOrdenesClient.desdeEntorno(mapper));
