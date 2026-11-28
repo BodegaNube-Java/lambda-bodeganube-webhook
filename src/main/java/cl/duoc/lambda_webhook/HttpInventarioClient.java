@@ -48,7 +48,7 @@ public class HttpInventarioClient implements InventarioPort {
                 n.put("cantidad", item.cantidad());
             }
 
-            HttpRequest req = HttpRequest.newBuilder(base.resolve("/inventario/reservar"))
+            HttpRequest req = HttpRequest.newBuilder(base.resolve("/api/v1/inventario/reservar"))
                     .timeout(Duration.ofSeconds(5))
                     .header("Content-Type", "application/json")
                     .POST(HttpRequest.BodyPublishers.ofString(mapper.writeValueAsString(body)))
@@ -72,7 +72,7 @@ public class HttpInventarioClient implements InventarioPort {
     @Override
     public void liberar(UUID ordenId) {
         try {
-            HttpRequest req = HttpRequest.newBuilder(base.resolve("/inventario/reservas/" + ordenId))
+            HttpRequest req = HttpRequest.newBuilder(base.resolve("/api/v1/inventario/reservas/" + ordenId))
                     .timeout(Duration.ofSeconds(5))
                     .DELETE()
                     .build();

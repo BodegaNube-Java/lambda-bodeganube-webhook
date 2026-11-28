@@ -32,6 +32,8 @@ class HttpClientsTest {
     private final AtomicReference<String> ultimoMetodo = new AtomicReference<>();
     private final AtomicReference<String> ultimaRuta = new AtomicReference<>();
     private final AtomicReference<String> ultimoBody = new AtomicReference<>();
+    /** Cuerpo que devolverá el servidor (null = sin cuerpo). */
+    private final AtomicReference<String> cuerpoRespuesta = new AtomicReference<>();
 
     @BeforeEach
     void levantarServidor() throws IOException {
@@ -42,7 +44,15 @@ class HttpClientsTest {
             try (InputStream in = exchange.getRequestBody()) {
                 ultimoBody.set(new String(in.readAllBytes(), StandardCharsets.UTF_8));
             }
-            exchange.sendResponseHeaders(codigo.get()[0], -1);
+            String cuerpo = cuerpoRespuesta.get();
+            if (cuerpo == null) {
+                exchange.sendResponseHeaders(codigo.get()[0], -1);
+            } else {
+                byte[] bytes = cuerpo.getBytes(StandardCharsets.UTF_8);
+                exchange.getResponseHeaders().add("Content-Type", "application/json");
+                exchange.sendResponseHeaders(codigo.get()[0], bytes.length);
+                exchange.getResponseBody().write(bytes);
+            }
             exchange.close();
         });
         server.start();
@@ -66,6 +76,10 @@ class HttpClientsTest {
         return new HttpOrdenesClient(cliente(), baseUrl, mapper);
     }
 
+    private HttpPickingClient picking() {
+        return new HttpPickingClient(cliente(), baseUrl, mapper);
+    }
+
     private static AvisoVenta aviso() {
         return new AvisoVenta("PED-1", "COM-1", List.of(new ItemAviso(PRODUCTO, 2)));
     }
@@ -81,7 +95,7 @@ class HttpClientsTest {
 
         assertEquals(InventarioPort.ResultadoReserva.RESERVADO, r);
         assertEquals("POST", ultimoMetodo.get());
-        assertEquals("/inventario/reservar", ultimaRuta.get());
+        assertEquals("/api/v1/inventario/reservar", ultimaRuta.get());
         assertTrue(ultimoBody.get().contains("\"ordenId\":\"" + ordenId + "\""));
         assertTrue(ultimoBody.get().contains("\"productoId\":\"" + PRODUCTO + "\""));
     }
@@ -117,7 +131,7 @@ class HttpClientsTest {
 
         assertDoesNotThrow(() -> inventario().liberar(ordenId));
         assertEquals("DELETE", ultimoMetodo.get());
-        assertEquals("/inventario/reservas/" + ordenId, ultimaRuta.get());
+        assertEquals("/api/v1/inventario/reservas/" + ordenId, ultimaRuta.get());
     }
 
     @Test
@@ -129,24 +143,40 @@ class HttpClientsTest {
 
     // ---- ms-ordenes ----
 
+    private static final String ORDEN_JSON = "{\"id\":\"orden-123\",\"codigoPedido\":\"PED-1\"}";
+
     @Test
-    void crearEnviaPostAOrdenesYDevuelveCreadaCon201() {
+    void crearEnviaPostAApiV1OrdenesYDevuelveIdConCreada() {
         codigo.set(new int[]{201});
+        cuerpoRespuesta.set(ORDEN_JSON);
 
         var r = ordenes().crear(aviso());
 
-        assertEquals(OrdenesPort.ResultadoCreacion.CREADA, r);
+        assertEquals(OrdenesPort.ResultadoCreacion.CREADA, r.resultado());
+        assertEquals("orden-123", r.id());
         assertEquals("POST", ultimoMetodo.get());
-        assertEquals("/ordenes", ultimaRuta.get());
+        assertEquals("/api/v1/ordenes", ultimaRuta.get());
         assertTrue(ultimoBody.get().contains("\"codigoPedido\":\"PED-1\""));
         assertTrue(ultimoBody.get().contains("\"comercioId\":\"COM-1\""));
     }
 
     @Test
-    void crearDevuelveYaExisteCon409() {
-        codigo.set(new int[]{409});
+    void crearDevuelveYaExisteCon200YElIdExistente() {
+        codigo.set(new int[]{200});
+        cuerpoRespuesta.set(ORDEN_JSON);
 
-        assertEquals(OrdenesPort.ResultadoCreacion.YA_EXISTE, ordenes().crear(aviso()));
+        var r = ordenes().crear(aviso());
+
+        assertEquals(OrdenesPort.ResultadoCreacion.YA_EXISTE, r.resultado());
+        assertEquals("orden-123", r.id());
+    }
+
+    @Test
+    void crearSinIdEnLaRespuestaLanzaFalloTecnico() {
+        codigo.set(new int[]{201});
+        cuerpoRespuesta.set("{\"codigoPedido\":\"PED-1\"}");
+
+        assertThrows(FalloTecnicoException.class, () -> ordenes().crear(aviso()));
     }
 
     @Test
@@ -154,5 +184,33 @@ class HttpClientsTest {
         codigo.set(new int[]{500});
 
         assertThrows(FalloTecnicoException.class, () -> ordenes().crear(aviso()));
+    }
+
+    // ---- ms-picking ----
+
+    @Test
+    void notificarEnviaPostAApiV1PickingConOrdenIdYComercio() {
+        codigo.set(new int[]{201});
+
+        assertDoesNotThrow(() -> picking().notificar("orden-123", "COM-1"));
+
+        assertEquals("POST", ultimoMetodo.get());
+        assertEquals("/api/v1/picking/ordenes", ultimaRuta.get());
+        assertTrue(ultimoBody.get().contains("\"ordenId\":\"orden-123\""));
+        assertTrue(ultimoBody.get().contains("\"comercioId\":\"COM-1\""));
+    }
+
+    @Test
+    void notificarAceptaYaRegistradaCon409() {
+        codigo.set(new int[]{409});
+
+        assertDoesNotThrow(() -> picking().notificar("orden-123", "COM-1"));
+    }
+
+    @Test
+    void notificarLanzaFalloTecnicoAnte500() {
+        codigo.set(new int[]{500});
+
+        assertThrows(FalloTecnicoException.class, () -> picking().notificar("orden-123", "COM-1"));
     }
 }

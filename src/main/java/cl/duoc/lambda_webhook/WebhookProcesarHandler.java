@@ -37,7 +37,8 @@ public class WebhookProcesarHandler implements RequestHandler<SQSEvent, SQSBatch
         this.mapper = crearMapper();
         this.procesador = new ProcesadorAviso(
                 HttpInventarioClient.desdeEntorno(mapper),
-                HttpOrdenesClient.desdeEntorno(mapper));
+                HttpOrdenesClient.desdeEntorno(mapper),
+                HttpPickingClient.desdeEntorno(mapper));
     }
 
     /** Constructor para pruebas o inyección de dependencias. */

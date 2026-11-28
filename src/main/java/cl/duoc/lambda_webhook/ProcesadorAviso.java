@@ -4,11 +4,12 @@ import java.nio.charset.StandardCharsets;
 import java.util.UUID;
 
 /**
- * Orquestación secuencial del aviso de venta:
+ * Orquestación del aviso de venta:
  *  1. reserva stock en ms-inventario (idempotente por ordenId);
- *  2. crea la orden en ms-ordenes.
- * Si el paso 2 falla por error técnico, libera la reserva (compensación)
- * y propaga el error para que SQS reintente.
+ *  2. crea la orden en ms-ordenes (idempotente por codigoPedido + comercioId);
+ *  3. notifica la orden a ms-picking-service (idempotente por ordenId de ms-ordenes).
+ * Si el paso 2 falla por error técnico, libera la reserva (compensación).
+ * Si el paso 3 falla, NO libera: la orden ya existe y el reintento completo es seguro.
  */
 public class ProcesadorAviso {
 
@@ -16,10 +17,12 @@ public class ProcesadorAviso {
 
     private final InventarioPort inventario;
     private final OrdenesPort ordenes;
+    private final PickingPort picking;
 
-    public ProcesadorAviso(InventarioPort inventario, OrdenesPort ordenes) {
+    public ProcesadorAviso(InventarioPort inventario, OrdenesPort ordenes, PickingPort picking) {
         this.inventario = inventario;
         this.ordenes = ordenes;
+        this.picking = picking;
     }
 
     public Resultado procesar(AvisoVenta aviso) {
@@ -29,17 +32,22 @@ public class ProcesadorAviso {
             return Resultado.SIN_STOCK;
         }
 
+        OrdenesPort.OrdenCreada orden;
         try {
-            OrdenesPort.ResultadoCreacion creacion = ordenes.crear(aviso);
-            return creacion == OrdenesPort.ResultadoCreacion.CREADA
-                    ? Resultado.CREADA
-                    : Resultado.YA_EXISTE;
+            orden = ordenes.crear(aviso);
         } catch (FalloTecnicoException e) {
             // Compensación: la orden no se creó, así que se libera el stock reservado.
-            // Si la liberación también falla, el error original igual se reintenta.
             inventario.liberar(ordenId);
             throw e;
         }
+
+        // Si picking falla aquí, se propaga sin liberar: el reintento vuelve a reservar
+        // (idempotente), recupera la misma orden y vuelve a notificar.
+        picking.notificar(orden.id(), aviso.comercioId());
+
+        return orden.resultado() == OrdenesPort.ResultadoCreacion.CREADA
+                ? Resultado.CREADA
+                : Resultado.YA_EXISTE;
     }
 
     /**

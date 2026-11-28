@@ -36,8 +36,9 @@ class WebhookProcesarHandlerTest {
             }
             public void liberar(java.util.UUID id) { }
         };
-        OrdenesPort ord = aviso -> OrdenesPort.ResultadoCreacion.CREADA;
-        return new WebhookProcesarHandler(new ProcesadorAviso(inv, ord), mapper);
+        OrdenesPort ord = aviso -> new OrdenesPort.OrdenCreada(OrdenesPort.ResultadoCreacion.CREADA, "orden-1");
+        PickingPort pick = (ordenId, comercioId) -> { };
+        return new WebhookProcesarHandler(new ProcesadorAviso(inv, ord, pick), mapper);
     }
 
     @Test
@@ -60,9 +61,10 @@ class WebhookProcesarHandlerTest {
         };
         OrdenesPort ord = aviso -> {
             ordenes.incrementAndGet();
-            return OrdenesPort.ResultadoCreacion.CREADA;
+            return new OrdenesPort.OrdenCreada(OrdenesPort.ResultadoCreacion.CREADA, "orden-6");
         };
-        var handler = new WebhookProcesarHandler(new ProcesadorAviso(inv, ord), mapper);
+        PickingPort pick = (ordenId, comercioId) -> { };
+        var handler = new WebhookProcesarHandler(new ProcesadorAviso(inv, ord, pick), mapper);
         String body = "{\"codigoPedido\":\"PED-6\",\"comercioId\":\"COM-1\",\"campoNuevo\":\"x\",\"items\":[{\"productoId\":\"" + PRODUCTO + "\",\"cantidad\":1}]}";
 
         var r = handler.handleRequest(evento(mensaje("m6", body)), null);

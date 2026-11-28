@@ -32,7 +32,7 @@ public class HttpOrdenesClient implements OrdenesPort {
     }
 
     @Override
-    public ResultadoCreacion crear(AvisoVenta aviso) {
+    public OrdenCreada crear(AvisoVenta aviso) {
         try {
             ObjectNode body = mapper.createObjectNode();
             body.put("codigoPedido", aviso.codigoPedido());
@@ -42,20 +42,25 @@ public class HttpOrdenesClient implements OrdenesPort {
                     .put("productoId", i.productoId())
                     .put("cantidad", i.cantidad()));
 
-            HttpRequest req = HttpRequest.newBuilder(base.resolve("/ordenes"))
+            HttpRequest req = HttpRequest.newBuilder(base.resolve("/api/v1/ordenes"))
                     .timeout(Duration.ofSeconds(5))
                     .header("Content-Type", "application/json")
                     .POST(HttpRequest.BodyPublishers.ofString(mapper.writeValueAsString(body)))
                     .build();
 
             HttpResponse<String> res = http.send(req, HttpResponse.BodyHandlers.ofString());
-            return switch (res.statusCode()) {
-                case 200, 201 -> ResultadoCreacion.CREADA;
-                // Duplicado: la restricción única de ms-ordenes ya tiene esa orden.
-                case 409 -> ResultadoCreacion.YA_EXISTE;
+            ResultadoCreacion resultado = switch (res.statusCode()) {
+                case 201 -> ResultadoCreacion.CREADA;
+                case 200 -> ResultadoCreacion.YA_EXISTE; // idempotente: ms-ordenes devolvió la existente
                 default -> throw new FalloTecnicoException(
                         "ms-ordenes respondió " + res.statusCode() + " al crear " + aviso.codigoPedido());
             };
+
+            String id = mapper.readTree(res.body()).path("id").asText("");
+            if (id.isBlank()) {
+                throw new FalloTecnicoException("ms-ordenes no devolvió id para " + aviso.codigoPedido());
+            }
+            return new OrdenCreada(resultado, id);
         } catch (IOException e) {
             throw new FalloTecnicoException("Error de red al crear en ms-ordenes", e);
         } catch (InterruptedException e) {
