@@ -109,3 +109,47 @@ mvn clean package
 ```
 
 Genera `target/lambda-bodeganube-webhook.jar`, con las dependencias incluidas (plugin shade), listo para subir como código de la función Lambda. El handler es `cl.duoc.lambda_webhook.WebhookProcesarHandler::handleRequest`.
+
+## Despliegue y prueba
+
+La Lambda se despliega con Terraform desde `infra-bodeganube`, que toma el JAR de este repo.
+
+1. Generar el JAR en este repo:
+
+   ```bash
+   mvn clean package
+   ```
+
+2. En `infra-bodeganube/terraform`, copiar `terraform.tfvars.example` a `terraform.tfvars` (no versionado) y completar las URLs de los microservicios. Luego aplicar:
+
+   ```bash
+   cd infra-bodeganube/terraform
+   terraform init
+   terraform plan
+   terraform apply
+   ```
+
+   `lambda_jar_path` apunta por defecto a `../../lambda-bodeganube-webhook/target/lambda-bodeganube-webhook.jar`. Si el repo está en otra carpeta, hay que ajustar esa variable.
+
+3. Probar el flujo completo enviando un aviso al webhook. La URL pública del API Gateway la entrega Terraform:
+
+   ```bash
+   export WEBHOOK_URL=$(terraform output -raw webhook_ventas_url)
+   ```
+
+   Luego, enviar el aviso a `POST /webhook/ventas`:
+
+   ```bash
+   curl -i -X POST "$WEBHOOK_URL/webhook/ventas" \
+     -H "Content-Type: application/json" \
+     -d '{"codigoPedido":"PED-TEST-1","comercioId":"COM-01","items":[{"productoId":"<uuid-de-un-producto>","cantidad":1}]}'
+   ```
+
+   La respuesta debe ser `200`, y la Lambda procesa el mensaje de forma asíncrona.
+
+4. Revisar el resultado:
+   - Logs de la Lambda en CloudWatch (`/aws/lambda/lambda-bodeganube-webhook`).
+   - La cola `bodeganube-avisos-venta` debe quedar vacía, y la DLQ `bodeganube-avisos-venta-dlq` debe estar en 0 mensajes.
+   - La orden debe aparecer en `GET /api/v1/ordenes` de ms-ordenes con estado `LISTA_PARA_PICKING`.
+
+Las pruebas unitarias y de integración se ejecutan con `mvn -B verify`, como se indicó arriba.

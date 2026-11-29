@@ -1,0 +1,39 @@
+name: CI Lambda
+
+# Compila y prueba la Lambda, y publica el JAR como artefacto.
+# El despliegue lo hace el workflow de infra-bodeganube (terraform apply en main).
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: build y pruebas
+    runs-on: ubuntu-latest
+    steps:
+      - name: Descargar código
+        uses: actions/checkout@v4
+
+      - name: Configurar Java 21
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+
+      - name: Compilar y probar
+        run: mvn -B verify
+
+      - name: Empaquetar JAR
+        run: mvn -B package -DskipTests
+
+      - name: Guardar JAR como artefacto
+        uses: actions/upload-artifact@v4
+        with:
+          name: lambda-bodeganube-webhook-jar
+          path: target/lambda-bodeganube-webhook.jar
