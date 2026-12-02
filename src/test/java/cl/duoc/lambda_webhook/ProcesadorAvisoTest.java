@@ -39,10 +39,12 @@ class ProcesadorAvisoTest {
         OrdenesPort.ResultadoCreacion resultado = ResultadoCreacion.CREADA;
         RuntimeException error;
         int llamadas = 0;
+        final List<UUID> idsRecibidos = new ArrayList<>();
 
         @Override
-        public OrdenCreada crear(AvisoVenta aviso) {
+        public OrdenCreada crear(UUID ordenId, AvisoVenta aviso) {
             llamadas++;
+            idsRecibidos.add(ordenId);
             if (error != null) throw error;
             return new OrdenCreada(resultado, ORDEN_ID);
         }
@@ -83,6 +85,31 @@ class ProcesadorAvisoTest {
         var r = new ProcesadorAviso(inv, ord, pick).procesar(aviso("PED-2"));
 
         assertEquals(ProcesadorAviso.Resultado.SIN_STOCK, r);
+        assertEquals(0, ord.llamadas);
+        assertTrue(pick.notificadas.isEmpty());
+        assertTrue(inv.liberaciones.isEmpty());
+    }
+
+    @Test
+    void laOrdenSeCreaConElMismoOrdenIdDeLaReserva() {
+        InventarioFalso inv = new InventarioFalso();
+        OrdenesFalsas ord = new OrdenesFalsas();
+
+        new ProcesadorAviso(inv, ord, new PickingFalso()).procesar(aviso("PED-7"));
+
+        assertEquals(inv.reservas.get(0), ord.idsRecibidos.get(0));
+    }
+
+    @Test
+    void productoInexistenteNoCreaOrdenNiLibera() {
+        InventarioFalso inv = new InventarioFalso();
+        inv.resultado = InventarioPort.ResultadoReserva.PRODUCTO_INEXISTENTE;
+        OrdenesFalsas ord = new OrdenesFalsas();
+        PickingFalso pick = new PickingFalso();
+
+        var r = new ProcesadorAviso(inv, ord, pick).procesar(aviso("PED-8"));
+
+        assertEquals(ProcesadorAviso.Resultado.PRODUCTO_INEXISTENTE, r);
         assertEquals(0, ord.llamadas);
         assertTrue(pick.notificadas.isEmpty());
         assertTrue(inv.liberaciones.isEmpty());

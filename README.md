@@ -23,8 +23,10 @@ AWS Lambda
         │
         ├─ 409 sin stock → resultado de negocio: no se crea la orden,
         │                  se confirma el mensaje SQS (no reintenta, no va a DLQ)
+        ├─ 404 producto no encontrado → igual que sin stock: se confirma sin reintentar
         │
         └─ 200 reservado → 2. crea la orden ──► ms-ordenes  POST /api/v1/ordenes
+                                                (con "id" = el mismo ordenId de la reserva)
                  │
                  ├─ 201 creada     → continúa al paso 3
                  ├─ 200 ya existe  → continúa al paso 3 (aviso reintentado, no se duplica)
@@ -64,14 +66,17 @@ El cuerpo del mensaje debe ser JSON con esta forma:
 |---|---|---|
 | Procesado (orden creada o ya existente, y picking notificado) | Se confirma el mensaje | No |
 | Sin stock (409 de inventario) | Se confirma el mensaje | No |
+| Producto inexistente (404 de inventario con `"error": "Producto no encontrado..."`) | Se confirma el mensaje | No |
 | JSON inválido, aviso incompleto o `productoId` que no es UUID | Se descarta y se registra en el log | No |
-| Error técnico (timeout, 5xx, servicio caído) | Se reporta con `ReportBatchItemFailures` | Sí, luego DLQ |
+| Error técnico (timeout, 5xx, servicio caído, otro 404) | Se reporta con `ReportBatchItemFailures` | Sí, luego DLQ |
 
-Los mensajes malformados no se reintentan porque reintentar no los arregla.
+Los mensajes malformados no se reintentan porque reintentar no los arregla. Un `404` de inventario solo se trata como producto inexistente si el cuerpo lo dice. Cualquier otro `404` (por ejemplo, una `MS_INVENTARIO_URL` mal configurada) se reintenta y termina en la DLQ, para que el error quede a la vista en vez de descartar avisos en silencio.
 
 ## Identificador de la orden
 
 El `ordenId` se calcula de forma determinista como `UUID.nameUUIDFromBytes(comercioId + "|" + codigoPedido)`. Un mismo aviso reintentado produce siempre el mismo `ordenId`, por eso la reserva en inventario, la creación en ms-ordenes y la notificación a picking son idempotentes.
+
+La Lambda envía ese `ordenId` como `id` al crear la orden, así **la reserva, la orden y picking comparten un solo id**. El operario puede confirmar el descuento de stock (`PATCH /api/v1/inventario/{productoId}/descuento`) con el id que ve en picking.
 
 ## Compensación y limitaciones conocidas
 

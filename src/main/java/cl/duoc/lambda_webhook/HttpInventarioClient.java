@@ -58,6 +58,15 @@ public class HttpInventarioClient implements InventarioPort {
             return switch (res.statusCode()) {
                 case 200 -> ResultadoReserva.RESERVADO;
                 case 409 -> ResultadoReserva.SIN_STOCK;
+                case 404 -> {
+                    // Solo es de negocio si inventario dice que el producto no existe.
+                    // Otro 404 (por ejemplo una URL mal configurada) se reintenta.
+                    if (esProductoInexistente(res.body())) {
+                        yield ResultadoReserva.PRODUCTO_INEXISTENTE;
+                    }
+                    throw new FalloTecnicoException(
+                            "ms-inventario respondió 404 al reservar " + ordenId);
+                }
                 default -> throw new FalloTecnicoException(
                         "ms-inventario respondió " + res.statusCode() + " al reservar " + ordenId);
             };
@@ -66,6 +75,17 @@ public class HttpInventarioClient implements InventarioPort {
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new FalloTecnicoException("Interrumpido al reservar en ms-inventario", e);
+        }
+    }
+
+    /** ms-inventario responde {"error":"Producto no encontrado: <uuid>"} cuando falta un producto. */
+    private boolean esProductoInexistente(String body) {
+        try {
+            return mapper.readTree(body == null ? "" : body)
+                    .path("error").asText("")
+                    .startsWith("Producto no encontrado");
+        } catch (IOException e) {
+            return false;
         }
     }
 

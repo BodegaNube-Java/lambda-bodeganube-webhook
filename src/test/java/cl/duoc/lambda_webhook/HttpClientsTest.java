@@ -117,6 +117,24 @@ class HttpClientsTest {
     }
 
     @Test
+    void reservarDevuelveProductoInexistenteCon404DeInventario() {
+        codigo.set(new int[]{404});
+        cuerpoRespuesta.set("{\"status\":404,\"error\":\"Producto no encontrado: " + PRODUCTO + "\"}");
+
+        assertEquals(InventarioPort.ResultadoReserva.PRODUCTO_INEXISTENTE,
+                inventario().reservar(UUID.randomUUID(), aviso().items()));
+    }
+
+    @Test
+    void reservarLanzaFalloTecnicoAnte404DeRutaInexistente() {
+        codigo.set(new int[]{404});
+        cuerpoRespuesta.set("{\"status\":404,\"error\":\"Not Found\",\"path\":\"/api/v1/inventario/reservar\"}");
+
+        assertThrows(FalloTecnicoException.class,
+                () -> inventario().reservar(UUID.randomUUID(), aviso().items()));
+    }
+
+    @Test
     void reservarRechazaProductoIdQueNoEsUuid() {
         List<ItemAviso> items = List.of(new ItemAviso("no-es-uuid", 1));
 
@@ -146,16 +164,18 @@ class HttpClientsTest {
     private static final String ORDEN_JSON = "{\"id\":\"orden-123\",\"codigoPedido\":\"PED-1\"}";
 
     @Test
-    void crearEnviaPostAApiV1OrdenesYDevuelveIdConCreada() {
+    void crearEnviaPostAApiV1OrdenesConElOrdenIdYDevuelveIdConCreada() {
         codigo.set(new int[]{201});
         cuerpoRespuesta.set(ORDEN_JSON);
+        UUID ordenId = UUID.randomUUID();
 
-        var r = ordenes().crear(aviso());
+        var r = ordenes().crear(ordenId, aviso());
 
         assertEquals(OrdenesPort.ResultadoCreacion.CREADA, r.resultado());
         assertEquals("orden-123", r.id());
         assertEquals("POST", ultimoMetodo.get());
         assertEquals("/api/v1/ordenes", ultimaRuta.get());
+        assertTrue(ultimoBody.get().contains("\"id\":\"" + ordenId + "\""));
         assertTrue(ultimoBody.get().contains("\"codigoPedido\":\"PED-1\""));
         assertTrue(ultimoBody.get().contains("\"comercioId\":\"COM-1\""));
     }
@@ -165,7 +185,7 @@ class HttpClientsTest {
         codigo.set(new int[]{200});
         cuerpoRespuesta.set(ORDEN_JSON);
 
-        var r = ordenes().crear(aviso());
+        var r = ordenes().crear(UUID.randomUUID(), aviso());
 
         assertEquals(OrdenesPort.ResultadoCreacion.YA_EXISTE, r.resultado());
         assertEquals("orden-123", r.id());
@@ -176,14 +196,14 @@ class HttpClientsTest {
         codigo.set(new int[]{201});
         cuerpoRespuesta.set("{\"codigoPedido\":\"PED-1\"}");
 
-        assertThrows(FalloTecnicoException.class, () -> ordenes().crear(aviso()));
+        assertThrows(FalloTecnicoException.class, () -> ordenes().crear(UUID.randomUUID(), aviso()));
     }
 
     @Test
     void crearLanzaFalloTecnicoAnte500() {
         codigo.set(new int[]{500});
 
-        assertThrows(FalloTecnicoException.class, () -> ordenes().crear(aviso()));
+        assertThrows(FalloTecnicoException.class, () -> ordenes().crear(UUID.randomUUID(), aviso()));
     }
 
     // ---- ms-picking ----
