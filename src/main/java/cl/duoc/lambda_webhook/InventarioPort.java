@@ -8,7 +8,8 @@ import java.util.UUID;
 /** Operaciones de ms-inventario que usa la Lambda. */
 public interface InventarioPort {
 
-    enum ResultadoReserva { RESERVADO, SIN_STOCK }
+    /** PRODUCTO_INEXISTENTE: algún productoId no existe en el catálogo (error de negocio). */
+    enum ResultadoReserva { RESERVADO, SIN_STOCK, PRODUCTO_INEXISTENTE }
 
     /**
      * Reserva stock para la orden. Es idempotente por ordenId.

@@ -36,7 +36,7 @@ class WebhookProcesarHandlerTest {
             }
             public void liberar(java.util.UUID id) { }
         };
-        OrdenesPort ord = aviso -> new OrdenesPort.OrdenCreada(OrdenesPort.ResultadoCreacion.CREADA, "orden-1");
+        OrdenesPort ord = (ordenId, aviso) -> new OrdenesPort.OrdenCreada(OrdenesPort.ResultadoCreacion.CREADA, "orden-1");
         PickingPort pick = (ordenId, comercioId) -> { };
         return new WebhookProcesarHandler(new ProcesadorAviso(inv, ord, pick), mapper);
     }
@@ -59,7 +59,7 @@ class WebhookProcesarHandlerTest {
             }
             public void liberar(java.util.UUID id) { }
         };
-        OrdenesPort ord = aviso -> {
+        OrdenesPort ord = (ordenId, aviso) -> {
             ordenes.incrementAndGet();
             return new OrdenesPort.OrdenCreada(OrdenesPort.ResultadoCreacion.CREADA, "orden-6");
         };

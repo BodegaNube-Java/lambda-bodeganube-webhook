@@ -10,6 +10,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
+import java.util.UUID;
 
 /** Cliente HTTP de ms-ordenes. Base URL desde la variable MS_ORDENES_URL. */
 public class HttpOrdenesClient implements OrdenesPort {
@@ -32,9 +33,10 @@ public class HttpOrdenesClient implements OrdenesPort {
     }
 
     @Override
-    public OrdenCreada crear(AvisoVenta aviso) {
+    public OrdenCreada crear(UUID ordenId, AvisoVenta aviso) {
         try {
             ObjectNode body = mapper.createObjectNode();
+            body.put("id", ordenId.toString());
             body.put("codigoPedido", aviso.codigoPedido());
             body.put("comercioId", aviso.comercioId());
             ArrayNode arr = body.putArray("items");
